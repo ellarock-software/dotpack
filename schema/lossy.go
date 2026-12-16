@@ -1,11 +1,49 @@
 package schema
 
 import (
+	"regexp"
 	"sort"
 
 	"github.com/ellarock-software/dotpack/internal/adapter"
 	"github.com/ellarock-software/dotpack/internal/resource"
 )
+
+var posixEnvVarNameRE = regexp.MustCompile(`^[A-Za-z_][A-Za-z0-9_]*$`)
+
+// isAmbientEnvVarAllowlist reports whether v is a non-empty array of valid
+// POSIX env-var identifiers (Codex's ambient env-var forwarding allowlist,
+// e.g. ["FOO", "BAR"]). Non-Codex MCP hosts inherit ambient environment
+// variables by default, so dropping a plain string-array env_vars allowlist
+// on non-Codex hosts is non-lossy. Any other shape (for example object/map
+// forms encoding `source = remote`, empty lists, KEY=VALUE strings, or
+// non-string entries) stays lossy.
+func isAmbientEnvVarAllowlist(v any) bool {
+	switch arr := v.(type) {
+	case []string:
+		if len(arr) == 0 {
+			return false
+		}
+		for _, item := range arr {
+			if !posixEnvVarNameRE.MatchString(item) {
+				return false
+			}
+		}
+		return true
+	case []any:
+		if len(arr) == 0 {
+			return false
+		}
+		for _, item := range arr {
+			s, ok := item.(string)
+			if !ok || !posixEnvVarNameRE.MatchString(s) {
+				return false
+			}
+		}
+		return true
+	default:
+		return false
+	}
+}
 
 // LossyExtensions implements ADR-0012 §8 per-instance lossy detection.
 // For each key in extensions, look up the matching canonical_concept;
@@ -53,6 +91,9 @@ func LossyExtensions(kind resource.Kind, hostID string, extensions map[string]an
 			continue
 		}
 		if c.SupportsHost(hostID) {
+			continue
+		}
+		if kind == resource.KindMCPServer && k == "env_vars" && isAmbientEnvVarAllowlist(extensions[k]) {
 			continue
 		}
 		reasons = append(reasons, adapter.LossyReason{

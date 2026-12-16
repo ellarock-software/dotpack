@@ -402,3 +402,71 @@ func TestLossyExtensions_UnknownKindReportsLoadError(t *testing.T) {
 		t.Errorf("got reasons %+v; want none when schema loading fails", got)
 	}
 }
+
+func TestLossyExtensions_CodexEnvVarsAllowlistVsRemoteObject(t *testing.T) {
+	nonCodexHosts := []string{"claude-code", "gemini-cli", "antigravity-cli", "opencode", "hermes"}
+
+	// Plain string-array allowlists (both []string and JSON-decoded []any) are non-lossy on every host.
+	for _, host := range append([]string{"codex"}, nonCodexHosts...) {
+		for _, tt := range []struct {
+			name string
+			val  any
+		}{
+			{"string_slice", []string{"TICKETER_INFISICAL_URL", "TICKETER_INFISICAL_CLIENT_ID"}},
+			{"any_slice", []any{"TICKETER_INFISICAL_URL", "TICKETER_INFISICAL_CLIENT_ID"}},
+		} {
+			t.Run("allowlist/"+host+"/"+tt.name, func(t *testing.T) {
+				got, err := schema.LossyExtensions(resource.KindMCPServer, host, map[string]any{"env_vars": tt.val})
+				if err != nil {
+					t.Fatalf("LossyExtensions: %v", err)
+				}
+				if len(got) != 0 {
+					t.Fatalf("got lossy reasons %+v; want none for ambient env_vars allowlist on %s", got, host)
+				}
+			})
+		}
+	}
+
+	// Non-allowlist shapes (remote source objects, nil, scalar, empty/blank/invalid names, non-strings) remain lossy on non-Codex hosts.
+	for _, host := range nonCodexHosts {
+		for _, tt := range []struct {
+			name string
+			val  any
+		}{
+			{"remote_object", map[string]any{"API_KEY": map[string]any{"source": "remote"}}},
+			{"nil_value", nil},
+			{"scalar_string", "TICKETER_INFISICAL_URL"},
+			{"empty_any_slice", []any{}},
+			{"empty_string_slice", []string{}},
+			{"blank_any_entry", []any{"TICKETER_INFISICAL_URL", "   "}},
+			{"blank_string_entry", []string{"TICKETER_INFISICAL_URL", "   "}},
+			{"key_value_string", []string{"API_KEY=secret"}},
+			{"padded_name", []any{" FOO "}},
+			{"non_string_entry", []any{"TICKETER_INFISICAL_URL", 42}},
+		} {
+			t.Run("lossy/"+host+"/"+tt.name, func(t *testing.T) {
+				got, err := schema.LossyExtensions(resource.KindMCPServer, host, map[string]any{"env_vars": tt.val})
+				if err != nil {
+					t.Fatalf("LossyExtensions: %v", err)
+				}
+				if len(got) != 1 || got[0].FieldPath != "env_vars" || got[0].CanonicalConcept != "codex_env_vars_with_source" {
+					t.Fatalf("got %+v; want single lossy reason for env_vars on %s", got, host)
+				}
+			})
+		}
+	}
+
+	// Pin HostKeepsExtension invariant: codex emits env_vars, all non-Codex adapters drop it.
+	sc, err := schema.Load(resource.KindMCPServer)
+	if err != nil {
+		t.Fatalf("schema.Load(mcp-server): %v", err)
+	}
+	if !sc.HostKeepsExtension("codex", "env_vars") {
+		t.Fatal("expected codex to keep env_vars extension")
+	}
+	for _, host := range nonCodexHosts {
+		if sc.HostKeepsExtension(host, "env_vars") {
+			t.Errorf("expected %s to drop env_vars extension", host)
+		}
+	}
+}
