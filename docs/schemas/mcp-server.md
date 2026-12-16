@@ -260,11 +260,12 @@ in concept (env vars for the server process) but `env_vars`
 encodes additional information (variable source). Adapter
 behaviour:
 - codex adapter: emit natively when present.
-- non-codex adapters: surface as lossy. The `source = remote`
-  case encodes that a credential lives in Codex's secret store,
-  not in the local environment — dropping it means the variable
-  is unset at server startup on other hosts, which silently
-  breaks auth. Install proceeds only with `--allow-lossy`.
+- non-codex adapters: plain string-array allowlists (e.g.
+  `["VAR_A", "VAR_B"]`) are non-lossy when dropped because non-Codex
+  stdio MCP hosts inherit ambient environment variables by default.
+  Richer forms (such as object/map declarations encoding
+  `source = remote`, empty arrays, or non-string items) surface as
+  lossy and require `--allow-lossy`.
 
 **Aliases:**
 
